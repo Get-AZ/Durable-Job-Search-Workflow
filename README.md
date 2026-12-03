@@ -6,29 +6,7 @@ Deterministic job-search ingestion, evaluation, and application-packet pipeline 
 
 ## Core Architecture
 
-```mermaid
-flowchart TD
-  N1["`**Ingest and normalize job postings**
-Greenhouse and Lever connectors map source records to a common JobPosting schema.`"]
-  N2["`**Register a durable casefile for each posting**
-A deterministic identifier prevents duplicate casefiles, and SQLite WAL persists the workflow state.`"]
-  N3["`**Execute and recover work through worker leases**
-A worker claims a time-limited lease and records step progress. Another worker can reclaim work after the lease expires.`"]
-  N4["`**Validate the application packet before review**
-The workflow enriches the posting, scores fit, and drafts the packet. Pydantic validates outputs within bounded repair and usage budgets.`"]
-  N5["`**Route the casefile to a human reviewer**
-The CLI lets a reviewer inspect the pending packet and make an approval decision.`"]
-  N6["`**Export an approved packet**
-The CLI exports approved packets as JSON or Markdown.`"]
-  N7["`**Record a rejection**
-The casefile records the rejection and is excluded from approved exports.`"]
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 --> N5
-  N5 --> N6
-  N5 --> N7
-```
+![Durable Job Search Workflow system architecture](docs/readme-system-architecture.svg)
 
 The stable casefile ID supports repeat ingestion without creating duplicate cases. SQLite records case state and step progress. A later worker can reclaim interrupted work after the lease expires. Pydantic validates structured outputs, while bounded repairs and per-run and per-case API budgets limit retries. Export is available for packets a human has approved.
 
