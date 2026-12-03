@@ -8,35 +8,35 @@ Deterministic job-search ingestion, evaluation, and application-packet pipeline 
 
 ```mermaid
 flowchart TD
-  N1["Greenhouse and Lever"]
-  N2["Normalize postings"]
-  N3["Deterministic casefile ID"]
-  N4["SQLite WAL state"]
-  N5["Leased worker"]
-  N6["Enrich, score and draft"]
-  N7["Awaiting review"]
-  N8["Persist step progress"]
-  N9["CLI decision"]
-  N10["Approved packets"]
-  N11["JSON or Markdown export"]
-  N12["Rejected packets"]
+  N1["Read postings from Greenhouse and Lever"]
+  N2["Normalize each posting into a JobPosting record"]
+  N3["Derive a stable casefile ID and persist the case in SQLite WAL"]
+  N4["Claim pending work with a time-limited worker lease"]
+  N5["Enrich, score, and draft the application packet"]
+  N6["Validate structured output and enforce execution budgets"]
+  N7["Mark the packet as awaiting human approval"]
+  N8["Review the casefile through the CLI"]
+  N9["Persist completed steps and reclaim expired leases"]
+  N10["Approve the packet"]
+  N11["Export approved packets as JSON or Markdown"]
+  N12["Reject the packet"]
   N1 --> N2
   N2 --> N3
   N3 --> N4
   N4 --> N5
   N5 --> N6
   N6 --> N7
-  N5 --> N8
-  N8 --> N4
-  N7 --> N9
-  N9 --> N10
+  N7 --> N8
+  N4 --> N9
+  N9 --> N4
+  N8 --> N10
   N10 --> N11
-  N9 --> N12
+  N8 --> N12
 ```
 
-SQLite persists progress, worker leases support reclaiming interrupted work, and Pydantic validates structured output before human review.
+The stable casefile ID supports repeat ingestion without creating duplicate cases. SQLite records case state and step progress. A later worker can reclaim interrupted work after the lease expires. Pydantic validates structured outputs, while bounded repairs and per-run and per-case API budgets limit retries. Export is available for packets a human has approved.
 
-- **Persistent State Machine (`job_workflow/storage.py`, `job_workflow/pipeline.py`):** Tracks every posting as a durable casefile across `DISCOVERED -> ENRICHED -> SCORED -> AWAITING_APPROVAL -> APPROVED | REJECTED` in SQLIte (`data/state.db`) paired with JSON casefile artifacts (`data/casefiles/<id>.json`).
+- **Persistent State Machine (`job_workflow/storage.py`, `job_workflow/pipeline.py`):** Tracks every posting as a durable casefile across `DISCOVERED -> ENRICHED -> SCORED -> AWAITING_APPROVAL -> APPROVED | REJECTED` in SQLite (`data/state.db`) paired with JSON casefile artifacts (`data/casefiles/<id>.json`).
 - **Idempotency & Crash Recovery (`job_workflow/recovery.py`):** Deterministic casefile IDs prevent duplicate ingestion across runs, while time-bounded worker leases reclaim interrupted jobs safely.
 - **Validation & Budget Guardrails (`job_workflow/schemas.py`, `job_workflow/limits.py`):** Enforces Pydantic output contracts with bounded repair loops alongside per-run and per-casefile token/API call budgets.
 - **Board Connectors (`job_workflow/sources.py`):** Normalizes postings from Greenhouse and Lever job boards into unified `JobPosting` records.
