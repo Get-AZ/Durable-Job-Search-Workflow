@@ -81,13 +81,21 @@ def packets_to_sheet_rows(packets_path: Path) -> list[list[str]]:
             if score_val is not None and label_val
             else str(score_val or 'None (N/A)')
         )
+        approved_at = str(pkt.get('approved_at') or pkt.get('updated_at') or '')
         rows.append([
             str(pkt.get('company', '')),
             str(pkt.get('title', pkt.get('role', ''))),
             str(pkt.get('casefile_id', '')),
             str(pkt.get('location', '')),
             fit_str,
-            str(pkt.get('url', '')),
+            str(
+                pkt.get('canonical_url')
+                or pkt.get('url')
+                or (pkt.get('posting', {}).get('canonical_url') if isinstance(pkt.get('posting'), dict) else '')
+                or (pkt.get('posting', {}).get('url') if isinstance(pkt.get('posting'), dict) else '')
+                or ''
+            ),
+            approved_at,
             str(pkt.get('tailored_summary', '')),
             bullets_str,
             str(pkt.get('outreach_draft', '')),

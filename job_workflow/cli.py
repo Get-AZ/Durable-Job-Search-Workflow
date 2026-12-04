@@ -259,6 +259,7 @@ def _collect_approved_casefiles(data_dir: pathlib.Path) -> list[dict[str, Any]]:
                 "location": posting.get("location"),
                 "canonical_url": posting.get("canonical_url") or row.get("canonical_url"),
                 "updated_at": row.get("updated_at"),
+                "approved_at": row.get("updated_at"),
                 "overall_score": fit_eval.get("overall_score"),
                 "recommendation": fit_eval.get("recommendation"),
                 "matched_skills": fit_eval.get("matched_skills") or [],
@@ -269,6 +270,7 @@ def _collect_approved_casefiles(data_dir: pathlib.Path) -> list[dict[str, Any]]:
             }
         )
 
+    exported.sort(key=lambda item: str(item.get("approved_at") or item.get("updated_at") or ""), reverse=True)
     return exported
 
 
@@ -287,7 +289,9 @@ def _format_approved_markdown(items: list[dict[str, Any]]) -> str:
         score = item.get("overall_score")
         rec = item.get("recommendation") or "N/A"
 
+        approved_at = item.get("approved_at") or item.get("updated_at") or "N/A"
         lines.append(f"## {company} - {title}")
+        lines.append(f"- **Approved At:** {approved_at}")
         lines.append(f"- **Casefile ID:** `{item['casefile_id']}`")
         lines.append(f"- **Location:** {location}")
         lines.append(f"- **Fit Score:** {score} ({rec})")
@@ -742,6 +746,139 @@ def cmd_sync_sheets(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def _cmd_prepare_applications(args) -> int:
+    import json
+    from pathlib import Path
+    from job_workflow.apply_runner import (
+        ensure_application_table,
+        prepare_job_application,
+        record_attempt,
+    )
+
+    data_dir = Path(args.data_dir)
+    db_path = data_dir / "state.db"
+    packets_file = Path(args.packets_file) if args.packets_file else (data_dir / "approved_packets.json")
+    out_root = Path(args.output_dir) if args.output_dir else (data_dir / "applications")
+
+    ensure_application_table(db_path)
+    raw = json.loads(packets_file.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        packets = raw.get("packets") or raw.get("items") or []
+    elif isinstance(raw, list):
+        packets = raw
+    else:
+        packets = []
+
+    if args.casefile_id:
+        packets = [p for p in packets if str(p.get("casefile_id") or p.get("id")) == args.casefile_id]
+
+    prepared = 0
+    for pkt in packets:
+        cid = str(pkt.get("casefile_id") or pkt.get("id") or "unknown")
+        company = str(pkt.get("company") or "")
+        title = str(pkt.get("title") or "")
+        url = str(pkt.get("canonical_url") or pkt.get("url") or "")
+        prepare_job_application(pkt, out_root)
+        record_attempt(
+            db_path=db_path,
+            casefile_id=cid,
+            company=company,
+            title=title,
+            canonical_url=url,
+            status="PREPARED",
+            detail=f"Prepared packet in {out_root / cid}",
+        )
+        prepared += 1
+
+    print(json.dumps({"status": "prepared", "count": prepared, "output_dir": str(out_root)}, indent=2))
+    return 0
+
+
+
+def _cmd_apply_packets(args) -> int:
+    import json
+    from pathlib import Path
+    from job_workflow.browser_apply import apply_to_job_packet
+
+    data_dir = Path(args.data_dir)
+    db_path = data_dir / "state.db"
+    packets_file = Path(args.packets_file) if args.packets_file else (data_dir / "approved_packets.json")
+
+    raw = json.loads(packets_file.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        packets = raw.get("packets") or raw.get("items") or []
+    elif isinstance(raw, list):
+        packets = raw
+    else:
+        packets = []
+
+    if args.casefile_id:
+        packets = [p for p in packets if str(p.get("casefile_id") or p.get("id")) == args.casefile_id]
+
+    results = []
+    for pkt in packets:
+        results.append(apply_to_job_packet(pkt, db_path=db_path, submit=bool(args.submit)))
+
+    applied_count = sum(1 for r in results if r.get("applied_on_behalf"))
+    print(
+        json.dumps(
+            {
+                "status": "completed",
+                "processed": len(results),
+                "applied_on_behalf": applied_count,
+                "not_applied": len(results) - applied_count,
+                "results": results,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+
+def _cmd_confirm_submission(args) -> int:
+    import json
+    import sqlite3
+    from pathlib import Path
+    from job_workflow.browser_apply import finalize_submission_after_review
+
+    data_dir = Path(args.data_dir)
+    db_path = data_dir / "state.db"
+    cid = str(args.casefile_id).strip()
+
+    company = args.company or ""
+    title = args.title or ""
+    canonical_url = args.canonical_url or ""
+
+    if db_path.exists():
+        conn = sqlite3.connect(str(db_path))
+        try:
+            row = conn.execute(
+                "SELECT company, title, canonical_url FROM application_attempts WHERE casefile_id = ?",
+                (cid,),
+            ).fetchone()
+            if row:
+                company = company or (row[0] or "")
+                title = title or (row[1] or "")
+                canonical_url = canonical_url or (row[2] or "")
+        finally:
+            conn.close()
+
+    detail = args.confirmation_detail or "User confirmed submission and confirmation page/state observed."
+    result = finalize_submission_after_review(
+        casefile_id=cid,
+        company=company,
+        title=title,
+        canonical_url=canonical_url,
+        db_path=db_path,
+        confirmed_by_user=bool(args.confirm_submit),
+        confirmation_detail=detail,
+    )
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build argument parser for the job-workflow CLI."""
     parser = argparse.ArgumentParser(prog="job-workflow", description="Durable Job-Search Workflow CLI")
@@ -853,6 +990,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Target worksheet name",
     )
     sheets_parser.set_defaults(func=cmd_sync_sheets)
+
+    p_prep = subparsers.add_parser("prepare-applications", help="Prepare per-job cover letters and application dossiers")
+    p_prep.add_argument("--packets-file", default=None)
+    p_prep.add_argument("--output-dir", default=None)
+    p_prep.add_argument("--casefile-id", default=None)
+    p_prep.set_defaults(func=_cmd_prepare_applications)
+
+    p_apply = subparsers.add_parser("apply-packets", help="Run per-job dry-run or browser application review with explicit remarks")
+    p_apply.add_argument("--packets-file", default=None)
+    p_apply.add_argument("--casefile-id", default=None)
+    p_apply.add_argument("--submit", action="store_true", help="Open browser and attempt form pre-fill/submission")
+    p_apply.set_defaults(func=_cmd_apply_packets)
+
+    p_confirm = subparsers.add_parser(
+        "confirm-submission",
+        help="Finalize or hold submission after user review with explicit applied-on-behalf remarks",
+    )
+    p_confirm.add_argument("--casefile-id", required=True)
+    p_confirm.add_argument("--company", default=None)
+    p_confirm.add_argument("--title", default=None)
+    p_confirm.add_argument("--canonical-url", default=None)
+    p_confirm.add_argument(
+        "--confirm-submit",
+        action="store_true",
+        help="Explicitly confirm that submission occurred and was observed",
+    )
+    p_confirm.add_argument("--confirmation-detail", default=None)
+    p_confirm.set_defaults(func=_cmd_confirm_submission)
     return parser
 
 

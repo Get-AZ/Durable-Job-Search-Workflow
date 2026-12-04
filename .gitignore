@@ -12,3 +12,5 @@ data/notification_state.json
 .env.ps1
 
 data/scheduled_run.log
+
+.secrets/
