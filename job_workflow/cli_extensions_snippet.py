@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -104,6 +105,27 @@ def packets_to_sheet_rows(packets_path: Path) -> list[list[str]]:
     return rows
 
 
+def _load_applied_casefile_ids(db_path: Path) -> set[str]:
+    if not db_path.exists():
+        return set()
+    conn = sqlite3.connect(str(db_path))
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='application_attempts'"
+        ).fetchone()
+        if not has_table:
+            return set()
+        return {
+            str(row[0]).strip()
+            for row in conn.execute(
+                "SELECT casefile_id FROM application_attempts WHERE COALESCE(applied_on_behalf, 0) = 1"
+            )
+            if row and row[0]
+        }
+    finally:
+        conn.close()
+
+
 def run_sync_sheets(
     data_dir: Path,
     credentials_path: str,
@@ -114,7 +136,13 @@ def run_sync_sheets(
     if not packets_path.exists():
         raise FileNotFoundError(f'Missing packets file: {packets_path}. Run export-approved first.')
 
+    applied_ids = _load_applied_casefile_ids(data_dir / 'state.db')
     rows = packets_to_sheet_rows(packets_path)
+    for row in rows:
+        casefile_id = str(row[2]).strip() if len(row) > 2 else ''
+        status_override = 'APPLIED ON YOUR BEHALF' if casefile_id in applied_ids else ''
+        row.extend(['', status_override])
+
     sync_approved_rows_to_sheet(
         credentials_path=credentials_path,
         spreadsheet_id=spreadsheet_id,
