@@ -14,3 +14,5 @@ data/notification_state.json
 data/scheduled_run.log
 
 .secrets/
+credentials.json
+token.json
