@@ -41,7 +41,7 @@ jobs:
       - name: Install project dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
+          pip install -e . google-auth google-api-python-client
 
       - name: Write Google Service Account key
         env:
@@ -55,7 +55,10 @@ jobs:
           DRIVE_WORKFLOW_DIR: ${{ github.workspace }}
           GOOGLE_SERVICE_ACCOUNT_FILE: ${{ github.workspace }}/.secrets/sheets-service-account.json
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_SHEETS_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_SHEET_RANGE: Sheet1!A:K
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
           NOTIFY_RECIPIENT: ${{ secrets.NOTIFY_RECIPIENT }}
