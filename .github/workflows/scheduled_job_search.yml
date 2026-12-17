@@ -1,0 +1,83 @@
+﻿name: Scheduled Job Search Workflow
+
+on:
+  schedule:
+    # Runs daily at 16:00 UTC (8:00 AM PST / 9:00 AM PDT)
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: job-search-state
+  cancel-in-progress: false
+
+jobs:
+  run-workflow:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore persisted state from state-data branch
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin state-data >/dev/null 2>&1; then
+            git fetch origin state-data
+            git show origin/state-data:state.db > data/state.db || true
+            git show origin/state-data:sources.json > data/sources.json || true
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Write Google Service Account key
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          mkdir -p .secrets
+          printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > .secrets/sheets-service-account.json
+
+      - name: Run Durable Job-Search Workflow
+        env:
+          DRIVE_WORKFLOW_DIR: ${{ github.workspace }}
+          GOOGLE_SERVICE_ACCOUNT_FILE: ${{ github.workspace }}/.secrets/sheets-service-account.json
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_SHEET_RANGE: Sheet1!A:K
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
+          NOTIFY_RECIPIENT: ${{ secrets.NOTIFY_RECIPIENT }}
+        run: |
+          python scripts/ci_run_workflow.py
+
+      - name: Remove temporary service account key
+        if: always()
+        run: rm -f .secrets/sheets-service-account.json
+
+      - name: Persist updated state to state-data branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tmpdir=$(mktemp -d)
+          cp data/state.db "$tmpdir/state.db"
+          [ -f data/sources.json ] && cp data/sources.json "$tmpdir/sources.json"
+          git checkout --orphan state-data
+          git rm -rf . >/dev/null 2>&1 || true
+          cp "$tmpdir/state.db" state.db
+          [ -f "$tmpdir/sources.json" ] && cp "$tmpdir/sources.json" sources.json
+          git add state.db
+          [ -f sources.json ] && git add sources.json
+          git commit -m "Update workflow state ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
+          git push --force origin state-data
