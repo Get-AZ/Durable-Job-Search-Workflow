@@ -27,17 +27,16 @@ def get_sheets_service(sa_file: str | None = None) -> Any:
     return build("sheets", "v4", credentials=creds).spreadsheets()
 
 
-def fetch_auto_approved_rows(db_path: Path) -> list[dict[str, Any]]:
+def fetch_approved_rows(db_path: Path) -> list[dict[str, Any]]:
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(
             """
-            SELECT DISTINCT c.casefile_id, c.company, c.title, c.canonical_url, c.state, c.updated_at, l.committed_at
-            FROM casefiles c
-            JOIN step_ledger l ON c.casefile_id = l.casefile_id
-            WHERE l.idempotency_key LIKE '%:auto_decision_approved:v1'
-            ORDER BY l.committed_at ASC, c.company ASC, c.title ASC
+            SELECT casefile_id, company, title, canonical_url, state, updated_at
+            FROM casefiles
+            WHERE state = 'APPROVED'
+            ORDER BY updated_at ASC, company ASC, title ASC
             """
         ).fetchall()
         return [dict(r) for r in rows]
@@ -103,9 +102,9 @@ def main() -> None:
     sheet_range = os.getenv("GOOGLE_SHEET_RANGE", "Sheet1!A:K")
     sheet_tab = sheet_range.split("!", 1)[0] if "!" in sheet_range else "Sheet1"
 
-    approved_jobs = fetch_auto_approved_rows(db_path)
+    approved_jobs = fetch_approved_rows(db_path)
     if not approved_jobs:
-        print("No auto-approved records found in step_ledger.")
+        print("No approved records found in casefiles.")
         return
 
     sheets_service = get_sheets_service()
@@ -116,7 +115,7 @@ def main() -> None:
     ]
 
     if not new_jobs:
-        print(f"All {len(approved_jobs)} auto-approved record(s) already exist in {sheet_tab}!C:C. Nothing appended.")
+        print(f"All {len(approved_jobs)} approved record(s) already exist in {sheet_tab}!C:C. Nothing appended.")
         return
 
     sheet_resp = append_approved_to_sheet(sheets_service, spreadsheet_id, sheet_range, new_jobs)
