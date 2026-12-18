@@ -2,8 +2,8 @@
 
 on:
   schedule:
-    # Runs daily at 16:00 UTC (8:00 AM PST / 9:00 AM PDT)
-    - cron: "0 16 * * *"
+    # Runs daily at 15:17 UTC (7:17 AM PST / 8:17 AM PDT) to avoid top-of-the-hour queue delays
+    - cron: "17 15 * * *"
   workflow_dispatch:
 
 permissions:
@@ -56,7 +56,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_FILE: ${{ github.workspace }}/.secrets/sheets-service-account.json
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_SHEETS_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-          GOOGLE_SHEET_RANGE: Sheet1!A:K
+          GOOGLE_SHEET_RANGE: Sheet1!A:M
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
